@@ -68,6 +68,47 @@ def test_train_no_holdout_and_finetune_defaults(synthetic_h5, tmp_path):
     assert cfg["lr"] == pytest.approx(1e-4)              # GUI fine-tune default
 
 
+def test_train_resnet18_ensemble(synthetic_h5, tmp_path, monkeypatch):
+    import torchvision
+
+    from mycomorph.core import quality_model as qm
+    from mycomorph.modelprep.core.export import export_for_mycomorph
+
+    monkeypatch.setattr(qm, "_imagenet_resnet18_state",
+                        lambda: torchvision.models.resnet18(weights=None).state_dict())
+    ld = _labels(synthetic_h5, tmp_path)
+    out = tmp_path / "ens"
+    text = _invoke("train", "--h5", synthetic_h5, "--labels-dir", ld, "--output", out,
+                   "--architecture", "resnet18", "--seeds", "1,2", "--epochs", 1,
+                   "--device", "cpu")
+    assert "ensemble:" in text
+    for s in (1, 2):
+        cfg = json.loads((out / f"seed{s}" / "training_config.json").read_text())
+        assert (cfg["architecture"], cfg["input_size"], cfg["crop_size"], cfg["seed"]) == (
+            "resnet18", 128, 128, s)
+        assert cfg["lr"] == pytest.approx(1e-4)          # ImageNet start: fine-tune default
+    spec = qm.load_model_spec(out)
+    assert (spec.architecture, len(spec.members), spec.tta) == ("resnet18", 2, "dihedral8")
+
+    # evaluate and check take the ensemble; export copies it whole.
+    res_file = tmp_path / "eval.json"
+    _invoke("evaluate", "--h5", synthetic_h5, "--labels-dir", ld, "--model", out,
+            "--json", res_file)
+    assert json.loads(res_file.read_text())["n"] == 8
+    assert "2 models" in _invoke("verify-model", "--model", out / "model.json")
+    exported = export_for_mycomorph(out, tmp_path / "exported", name="ens")
+    assert exported.name == "model.json"
+    assert qm.load_model_spec(exported).members[0].is_relative_to(exported.parent)
+
+
+def test_train_rejects_mismatched_architecture(synthetic_h5, tmp_path):
+    ld = _labels(synthetic_h5, tmp_path)
+    res = runner.invoke(app, ["train", "--h5", str(synthetic_h5), "--labels-dir", str(ld),
+                              "--output", str(tmp_path / "x"), "--pretrained", "mtb-2026-06",
+                              "--architecture", "resnet18"])
+    assert res.exit_code == 2 and "cnn model" in res.output
+
+
 def test_evaluate_feature_model(synthetic_h5, tmp_path):
     pd = pytest.importorskip("pandas")
     from mycomorph.modelprep.core.feature_classifier import train_and_save

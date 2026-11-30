@@ -685,30 +685,55 @@ def classify_and_filter_mask(
         if not model_path.exists():
             raise FileNotFoundError(f"Model not found: {model_path}")
 
+        from .quality_model import cached_quality_model, load_model_spec, model_crops
+
         # 3 channels: phase + mask + area (area is derived from mask)
         in_channels = 3
-        clf, clf_lock = _cached_classifier(model_path, in_channels, device=device)
-
-        # Extract crops for remaining cells (phase + mask + true area)
         labels_list = sorted(remaining)
-        crops_list = []
-        for lbl in labels_list:
-            crop, _ = extract_cell_crop(image_channels, labeled_mask, lbl,
-                                        phase_channel=phase_channel,
-                                        cell_slice=slice_of[lbl])
-            if crop is not None:
-                # True pixel area from original mask (shape-independent)
-                true_area = int(area_of[lbl])
-                crop = _append_area_channel_single(crop, true_area_px=true_area)
-                crops_list.append(crop)
-            else:
-                crops_list.append(
-                    np.zeros((in_channels, CROP_SIZE, CROP_SIZE), dtype=np.float32)
-                )
+        spec = load_model_spec(model_path)
+        if spec.is_legacy:
+            # The June small CNN: 64-px crops cut directly, as it always was.
+            clf, clf_lock = _cached_classifier(spec.members[0], in_channels, device=device)
 
-        crops_array = np.stack(crops_list, axis=0)
-        with clf_lock:
-            class_indices, probabilities = clf.predict_batch(crops_array)
+            # Extract crops for remaining cells (phase + mask + true area)
+            crops_list = []
+            for lbl in labels_list:
+                crop, _ = extract_cell_crop(image_channels, labeled_mask, lbl,
+                                            phase_channel=phase_channel,
+                                            cell_slice=slice_of[lbl])
+                if crop is not None:
+                    # True pixel area from original mask (shape-independent)
+                    true_area = int(area_of[lbl])
+                    crop = _append_area_channel_single(crop, true_area_px=true_area)
+                    crops_list.append(crop)
+                else:
+                    crops_list.append(
+                        np.zeros((in_channels, CROP_SIZE, CROP_SIZE), dtype=np.float32)
+                    )
+            crops_array = np.stack(crops_list, axis=0)
+            with clf_lock:
+                class_indices, probabilities = clf.predict_batch(crops_array)
+        else:
+            # Manifest / ResNet18 models: crops cut like their HDF5 training
+            # crops. In chunks, as 128-px crops of a dense field add up; a
+            # chunk is a whole number of inference batches, so the batches
+            # (and the predictions) are the same as in one go.
+            clf, clf_lock = cached_quality_model(model_path, device=device)
+            chunk = 4 * clf.batch_size
+            parts_idx, parts_probs = [], []
+            for lo in range(0, len(labels_list), chunk):
+                part = labels_list[lo:lo + chunk]
+                crops_array = model_crops(
+                    image_channels, labeled_mask, part, phase_channel, clf.spec,
+                    slices=[slice_of[lbl] for lbl in part],
+                    areas_px=[area_of[lbl] for lbl in part],
+                )
+                with clf_lock:
+                    idx_part, probs_part = clf.predict_batch(crops_array)
+                parts_idx.append(idx_part)
+                parts_probs.append(probs_part)
+            class_indices = np.concatenate(parts_idx)
+            probabilities = np.concatenate(parts_probs)
 
         keep_indices = {CLASS_NAMES.index(c) for c in keep_classes if c in CLASS_NAMES}
         cnn_removed = 0

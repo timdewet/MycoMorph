@@ -318,9 +318,19 @@ def train(
     pretrained_path=None,
     provenance=None,
     progress_cb=None,
+    architecture=None,
+    crop_size=None,
 ):
     """
     Train the cell quality CNN.
+
+    ``architecture`` is "cnn" (the frozen small CNN, 64-px crops) or
+    "resnet18" (ImageNet ResNet18, 128-px crops; ``mycomorph.core.quality_model``).
+    None means the architecture of ``pretrained_path``, or "cnn" without one.
+    The crops must already be at the network's input size
+    (``HDF5CropsReader(..., classifier_size=INPUT_SIZE[architecture])``);
+    ``crop_size`` is the side they were stored at, recorded so MycoMorph cuts
+    its crops the same way.
 
     ``crops`` + ``labels`` come straight out of
     ``LabelsStore.to_training_dataset()``.
@@ -441,7 +451,35 @@ def train(
                                     num_workers=0)
 
     # ── Model, loss, optimizer ────────────────────────────────────────────
-    model = _build_model(in_channels, NUM_CLASSES).to(device)
+    from mycomorph.core.quality_model import (
+        MissingModelWeights, build_network, load_model_spec,
+    )
+
+    base = None
+    if pretrained_path is not None:
+        # A manifest or run folder fine-tunes from its first member. An
+        # unreadable path falls through to the warning below, as before.
+        try:
+            base = load_model_spec(pretrained_path)
+        except MissingModelWeights:
+            raise
+        except (FileNotFoundError, ValueError):
+            base = None
+    if base is not None:
+        if architecture is not None and architecture != base.architecture:
+            raise ValueError(
+                f"{Path(pretrained_path).name} is a {base.architecture} model; it can't "
+                f"be fine-tuned as {architecture}."
+            )
+        architecture = base.architecture
+        pretrained_path = base.members[0]
+    architecture = architecture or "cnn"
+    if architecture == "cnn":
+        model = _build_model(in_channels, NUM_CLASSES).to(device)
+    else:
+        model = build_network(architecture, in_channels, NUM_CLASSES,
+                              imagenet_weights=True).to(device)
+    log.info(f"  Network: {architecture}, input {crops.shape[-1]} px")
 
     if pretrained_path is not None:
         try:
@@ -464,10 +502,14 @@ def train(
             log.info(f"  WARNING: could not load pretrained weights ({e}); training from scratch")
 
     if freeze_backbone:
-        frozen = 0
-        for p in model.features.parameters():
+        if hasattr(model, "features"):
+            backbone = list(model.features.parameters())
+        else:  # ResNet18: everything but the final Dropout + Linear head
+            head = {id(p) for p in model.net.fc.parameters()}
+            backbone = [p for p in model.parameters() if id(p) not in head]
+        for p in backbone:
             p.requires_grad = False
-            frozen += 1
+        frozen = len(backbone)
         log.info(f"  Backbone frozen ({frozen} tensors) — training the classifier head only.")
 
     n_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
@@ -660,12 +702,18 @@ def train(
         "test_fraction": test_fraction,
         "seed": int(seed),
         "freeze_backbone": bool(freeze_backbone),
+        "architecture": architecture,
+        "input_size": int(crops.shape[-1]),
         # trainer_version is MycoMorph's version (0.3.0 onwards). Runs from
         # the standalone ModelPrep package recorded its own 0.1.0 / 0.2.0.
         "trainer": "modelprep",
         "trainer_version": _get_version(),
         "provenance": provenance or {},
     }
+    if architecture != "cnn":
+        # Where MycoMorph cuts its crops for this model (the small CNN always
+        # cuts at 64 px, whatever it was trained from).
+        config["crop_size"] = int(crop_size or crops.shape[-1])
     with open(output_dir / "training_config.json", "w", encoding="utf-8") as f:
         json.dump(config, f, indent=2)
 
@@ -711,6 +759,7 @@ def train(
         "class_counts": class_counts,
         "eval_class_counts": eval_class_counts,
         "seed": int(seed),
+        "architecture": architecture,
         "model_path": str(output_dir / "best_model.pth"),
     }
 

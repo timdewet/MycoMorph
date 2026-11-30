@@ -59,10 +59,11 @@ def _metrics(y: np.ndarray, p_bad: np.ndarray, pred: np.ndarray) -> dict:
 def _resolve(model: Path) -> Path:
     model = Path(model)
     if model.is_dir():
-        for name in ("best_model.pth", "feature_model.joblib"):
+        for name in ("model.json", "best_model.pth", "feature_model.joblib"):
             if (model / name).is_file():
                 return model / name
-        raise FileNotFoundError(f"No best_model.pth or feature_model.joblib in {model}")
+        raise FileNotFoundError(
+            f"No model.json, best_model.pth or feature_model.joblib in {model}")
     if not model.is_file():
         raise FileNotFoundError(f"Model not found: {model}")
     return model
@@ -105,11 +106,12 @@ def evaluate_model(h5_path: Path, labels_dir: Path, model: Path,
 
 
 def _score_cnn(h5_path, labels_dir, model_file, cfg, device, batch_size):
-    from mycomorph.core.cell_quality_classifier import CellQualityClassifier
+    from mycomorph.core.quality_model import QualityModel
     from .crops_h5 import HDF5CropsReader
     from .labels_store import LabelsStore
 
-    with HDF5CropsReader(h5_path) as reader:
+    clf = QualityModel(model_file, device=device)
+    with HDF5CropsReader(h5_path, classifier_size=clf.input_size) as reader:
         crops, labels, uids = LabelsStore(labels_dir).to_eval_dataset(reader)
     if len(labels) == 0:
         raise ValueError(f"No hold-out test set in {labels_dir} (no 'test' split labels).")
@@ -123,8 +125,6 @@ def _score_cnn(h5_path, labels_dir, model_file, cfg, device, batch_size):
     n_phase = _phase_count(crops.shape[1])
     for x in crops:
         _normalise_phase_inplace(x, n_phase)
-    clf = CellQualityClassifier(str(model_file), in_channels=int(cfg.get("in_channels", 3)),
-                                device=device)
     probs = np.concatenate([clf.predict_batch(crops[i:i + batch_size])[1]
                             for i in range(0, len(crops), batch_size)])
     return np.asarray(labels, dtype=int), probs[:, 1], list(uids)

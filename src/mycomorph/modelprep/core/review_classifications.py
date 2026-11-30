@@ -35,7 +35,7 @@ from typing import Optional
 
 import numpy as np
 
-from mycomorph.core.cell_quality_classifier import CLASS_NAMES, CROP_SIZE, CellQualityClassifier
+from mycomorph.core.cell_quality_classifier import CLASS_NAMES, CROP_SIZE
 from .crops_h5 import CropRecord, HDF5CropsReader
 from .label_cells import _make_contour_thumb
 from .labels_store import (
@@ -88,13 +88,15 @@ def _score_cells(
     if indices.size == 0:
         return indices, np.zeros(0, dtype=np.int32), np.zeros(0, dtype=np.float32)
 
-    clf = CellQualityClassifier(str(model_path), in_channels=3)
+    from mycomorph.core.quality_model import QualityModel
+
+    clf = QualityModel(model_path)
     preds = np.empty(len(indices), dtype=np.int32)
     confs = np.empty(len(indices), dtype=np.float32)
     batch_size = 256
     for lo in range(0, len(indices), batch_size):
         hi = min(lo + batch_size, len(indices))
-        batch = reader.get_classifier_batch(indices[lo:hi].tolist())
+        batch = reader.get_classifier_batch(indices[lo:hi].tolist(), size=clf.input_size)
         class_idx, probs = clf.predict_batch(batch)
         preds[lo:hi] = class_idx
         confs[lo:hi] = probs.max(axis=1)

@@ -1,0 +1,50 @@
+{
+  "format": "mycomorph-quality-model",
+  "format_version": 1,
+  "name": "msm-2026-11",
+  "architecture": "resnet18",
+  "crop_size": 128,
+  "input_size": 128,
+  "tta": "dihedral8",
+  "members": [
+    {
+      "file": "msm-2026-11_seed42.pth",
+      "seed": 42,
+      "sha256": "6de01844386f87f9037e1498e291a64417fd1156bae7323b7236f3e6ad4ab76f",
+      "url": "https://github.com/timdewet/MycoMorph/releases/download/models-2026-11/msm-2026-11_seed42.pth"
+    },
+    {
+      "file": "msm-2026-11_seed43.pth",
+      "seed": 43,
+      "sha256": "c1a2612302bebb0916d7b90f9d62c64c3731baf172352a0439fb738566ceeeb4",
+      "url": "https://github.com/timdewet/MycoMorph/releases/download/models-2026-11/msm-2026-11_seed43.pth"
+    },
+    {
+      "file": "msm-2026-11_seed44.pth",
+      "seed": 44,
+      "sha256": "31c3ac52b2ba48a8ea86e6cc5da4df588dbc45269fc4ae664e06f0dcc7fe1196",
+      "url": "https://github.com/timdewet/MycoMorph/releases/download/models-2026-11/msm-2026-11_seed44.pth"
+    }
+  ],
+  "weights_url": "https://github.com/timdewet/MycoMorph/releases/tag/models-2026-11",
+  "in_channels": 3,
+  "num_classes": 2,
+  "class_names": [
+    "good",
+    "bad"
+  ],
+  "channels": "[phase, mask, log-area]",
+  "organism": "Mycobacterium smegmatis",
+  "summary": "M. smegmatis cell-quality classifier (November 2026). Three ImageNet ResNet18 networks; P(bad) is their mean over the 8 flips and rotations of each 128-px crop.",
+  "label_criteria": "Bad = out of focus, clumped, debris, or cut off at the image edge. Dividing cells are good.",
+  "trainer": "ModelPrep train() (MycoMorph 0.6.1, commit 32f3e66) with this ResNet18",
+  "training_data": "The cells labelled for msm-2026-06: 6,028 cells on 59 fields of the DNA-damage screen's condition-optimisation experiments (see that preset).",
+  "imaging": "Phase contrast, 0.072 um per pixel (no binning), single plane. Segmented with Cellpose-SAM (cpsam weights, automatic diameter) using a Cellpose 4 release whose exact version was not recorded. The edge and debris rules were off when the training crops were made (the training run's manifest records use_rules: false).",
+  "labels": "All 6,028 msm-2026-06 labels as stored, including the 1,100 cells that preset held out. No labels were changed.",
+  "training": "ImageNet ResNet18 (torchvision IMAGENET1K_V1) fine-tuned end to end on [phase, mask, log-area] crops at 128 px: phase repeated to RGB and ImageNet-normalised, mask and area added as conv1 channels initialised at zero. AdamW, learning rate 1e-4, batch 32, up to 40 epochs, early stopping after 15, 20% of cells for validation, best validation accuracy kept. Seeds 42, 43, 44 (best epochs 35, 34, 33). The recipe was chosen by field-grouped 5-fold cross-validation on these labels, then locked before any test.",
+  "performance": "Cross-validation on the training labels (5 field-grouped folds): accuracy 0.837, ROC AUC 0.917, against 0.742 and 0.826 for the June recipe. Independent test plates (MycoMorph paper, Figure 3): 86.7% agreement with hand labels (95% CI 83.9-89.3%), against 82.3% for msm-2026-06; the annotator agreed with themself on 89.6% of those cells. ROC AUC 0.926.",
+  "intended_use": "M. smegmatis phase-contrast images like these, at 0.072 um per pixel without binning, including filamenting cells after DNA damage. Retrain with ModelPrep for other organisms or imaging setups.",
+  "decision_threshold_note": "No tuned threshold: a cell is removed when P(bad) >= 0.5, MycoMorph's default rule.",
+  "trained": "2026-11-25",
+  "training_record": "assets/models/msm-2026-11/"
+}

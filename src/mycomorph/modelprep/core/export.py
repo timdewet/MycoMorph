@@ -50,6 +50,8 @@ def export_for_mycomorph(run: Path, dest_parent: Path, name: Optional[str] = Non
     run_dir = Path(run)
     if run_dir.is_file():
         run_dir = run_dir.parent
+    if (run_dir / "model.json").is_file():
+        return _export_ensemble(run_dir, dest_parent, name)
     weights = run_dir / "best_model.pth"
     if not weights.is_file():
         if (run_dir / "feature_model.joblib").exists():
@@ -74,3 +76,36 @@ def export_for_mycomorph(run: Path, dest_parent: Path, name: Optional[str] = Non
         encoding="utf-8",
     )
     return pth
+
+
+def _export_ensemble(run_dir: Path, dest_parent: Path, name: Optional[str]) -> Path:
+    """Copy an ensemble run (``model.json`` + its members, at the same relative
+    paths, with each member's sidecars) and return the copied manifest."""
+    import json
+
+    manifest = json.loads((run_dir / "model.json").read_text(encoding="utf-8"))
+    rels = [Path(m["file"] if isinstance(m, dict) else m) for m in manifest.get("members", [])]
+    if not rels or any(r.is_absolute() or ".." in r.parts for r in rels):
+        raise ValueError(f"{run_dir / 'model.json'}: members must be files inside the run folder")
+    for r in rels:
+        if not (run_dir / r).is_file():
+            raise FileNotFoundError(f"Ensemble member {r} missing from {run_dir}")
+
+    stem = _UNSAFE.sub("-", (name or run_dir.name).strip()).strip("-.") or "model"
+    out = _unique_dir(Path(dest_parent) / stem)
+    out.mkdir(parents=True)
+    for r in rels:
+        (out / r).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(run_dir / r, out / r)
+        for side in _SIDECARS:
+            if (run_dir / r.parent / side).is_file():
+                shutil.copy2(run_dir / r.parent / side, out / r.parent / side)
+    shutil.copy2(run_dir / "model.json", out / "model.json")
+    (out / "EXPORTED_FROM.txt").write_text(
+        f"Exported by ModelPrep on {datetime.now().isoformat(timespec='seconds')}\n"
+        f"source run: {run_dir}\n"
+        f"ensemble of {len(rels)} models; each member's SHA-256 is in model.json\n"
+        f"\nIn MycoMorph: Classify > Custom model > choose model.json\n",
+        encoding="utf-8",
+    )
+    return out / "model.json"

@@ -361,6 +361,7 @@ class _TrainWorker(QThread):
         model_name: str = "",
         use_holdout: bool = True,
         feature_phase_only: bool = False,
+        architecture: Optional[str] = None,
     ) -> None:
         super().__init__()
         self.h5_path = h5_path
@@ -382,6 +383,8 @@ class _TrainWorker(QThread):
         # way, test-tagged cells are never trained on.
         self.use_holdout = use_holdout
         self.feature_phase_only = feature_phase_only
+        # None: the base model's network when fine-tuning, else the small CNN.
+        self.architecture = architecture
 
     def run(self) -> None:
         try:
@@ -389,8 +392,15 @@ class _TrainWorker(QThread):
             from ...core.labels_store import LABELS_SCHEMA_VERSION, cell_uids_sha256
             from mycomorph.core.cell_quality_classifier import CLASS_NAMES, NUM_CLASSES
             from ...core.crop_provenance import crop_options
+            from mycomorph.core.quality_model import INPUT_SIZE, load_model_spec
 
-            reader = HDF5CropsReader(self.h5_path)
+            architecture = self.architecture
+            if self.pretrained:
+                architecture = load_model_spec(self.pretrained).architecture
+            architecture = architecture or "cnn"
+            # Crops at the network's input size (64 px small CNN, 128 px ResNet18).
+            reader = HDF5CropsReader(self.h5_path, classifier_size=INPUT_SIZE[architecture])
+            native_crop_size = reader.native_crop_size
             store = LabelsStore(self.labels_dir)
             try:
                 crops, labels, used_uids = store.to_training_dataset(reader)
@@ -442,6 +452,8 @@ class _TrainWorker(QThread):
                 pretrained_path=str(self.pretrained) if self.pretrained else None,
                 provenance=provenance,
                 progress_cb=lambda f, m: self.progress.emit(f, m),
+                architecture=architecture,
+                crop_size=native_crop_size,
             )
             summary = summary or {}
             # Also train the feature-based model (morphometrics + FOV-context +
@@ -867,6 +879,17 @@ class LabelTrainPanel(QWidget):
         v.addWidget(self._stats_label)
 
         bar_host, bar = _flow_row()
+        self._network = QComboBox()
+        self._network.addItem("Small CNN (64 px)", userData="cnn")
+        self._network.addItem("ResNet18, ImageNet (128 px)", userData="resnet18")
+        self._network.setToolTip(
+            "The network for a model trained without fine-tuning. Small CNN: the "
+            "June 2026 presets' network, trained from scratch. ResNet18: starts "
+            "from ImageNet weights (downloaded once, 45 MB) and sees 128-px "
+            "crops; it is the 2026-11 presets' network, and those presets also "
+            "average 3 seeds (modelprep-cli train --seeds 42,43,44). Fine-tuning "
+            "keeps the base model's network."
+        )
         self._epochs = QSpinBox(); self._epochs.setRange(1, 500); self._epochs.setValue(40)
         self._epochs.setToolTip(
             "The most passes training makes over your labels. It stops earlier "
@@ -916,6 +939,7 @@ class LabelTrainPanel(QWidget):
         self._export_btn.clicked.connect(self._export_for_mycomorph)
         self._export_btn.setEnabled(False)
 
+        bar.addWidget(_labeled("Network:", self._network))
         bar.addWidget(_labeled("Epochs:", self._epochs))
         bar.addWidget(_labeled("LR:", self._lr))
         bar.addWidget(self._fine_tune)
@@ -998,7 +1022,7 @@ class LabelTrainPanel(QWidget):
             self._model_combo.addItem(f"preset: {name}", userData=str(path))
         for m in list_trained_models():
             self._model_combo.addItem(f"trained: {m.label()}", userData=str(m.weights))
-        self._model_combo.addItem("Browse .pth…", userData="__browse__")
+        self._model_combo.addItem("Browse (.pth or model .json)…", userData="__browse__")
         # Restore a sensible selection.
         if prev and prev != "__browse__":
             idx = self._model_combo.findData(prev)
@@ -1042,8 +1066,8 @@ class LabelTrainPanel(QWidget):
         if self._model_combo.itemData(idx) != "__browse__":
             return
         path, _ = QFileDialog.getOpenFileName(
-            self.label_section, "Pick a classifier .pth", "",
-            "PyTorch models (*.pth)",
+            self.label_section, "Pick a classifier", "",
+            "Classifiers (*.pth *.json);;PyTorch models (*.pth);;Model manifests (*.json)",
         )
         if path:
             self._model_combo.insertItem(idx, f"custom: {Path(path).name}", userData=path)
@@ -1629,12 +1653,16 @@ class LabelTrainPanel(QWidget):
 
         pretrained = self._current_model_path() if self._fine_tune.isChecked() else None
         device = self._device_combo.currentData()
+        architecture = None if pretrained else self._network.currentData()
+        network = "base model's network" if pretrained else self._network.currentText()
 
         self._train_btn.setEnabled(False)
         self._train_progress.setValue(0)
         self._train_status.setToolTip(str(out_dir))
         self._train_status.setText(
-            f"Training {out_dir.name} (epochs={self._epochs.value()}, "
+            f"Training {out_dir.name} ("
+            f"{network}, "
+            f"epochs={self._epochs.value()}, "
             f"lr={self._lr.value()}, device={device or 'auto'}, "
             f"fine-tune={'yes' if pretrained else 'no'}, "
             f"freeze={'yes' if self._freeze.isChecked() else 'no'})…"
@@ -1657,6 +1685,7 @@ class LabelTrainPanel(QWidget):
             model_name=self._model_name,
             use_holdout=self._use_holdout.isChecked() and self._use_holdout.isEnabled(),
             feature_phase_only=self._feat_phase_only.isChecked(),
+            architecture=architecture,
         )
         self._train_worker.progress.connect(self._on_train_progress)
         self._train_worker.finished.connect(self._on_train_finished)

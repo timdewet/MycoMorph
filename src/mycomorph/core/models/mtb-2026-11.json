@@ -1,0 +1,50 @@
+{
+  "format": "mycomorph-quality-model",
+  "format_version": 1,
+  "name": "mtb-2026-11",
+  "architecture": "resnet18",
+  "crop_size": 64,
+  "input_size": 128,
+  "tta": "dihedral8",
+  "members": [
+    {
+      "file": "mtb-2026-11_seed42.pth",
+      "seed": 42,
+      "sha256": "c5dadf339fc5d02e6580ef1e0d0a3700b3f023b40cd58eed0c3bd30d6bc24fd9",
+      "url": "https://github.com/timdewet/MycoMorph/releases/download/models-2026-11/mtb-2026-11_seed42.pth"
+    },
+    {
+      "file": "mtb-2026-11_seed43.pth",
+      "seed": 43,
+      "sha256": "2737dd36f40b5441ddbe070bb5e1a705657ba91312a83d39a83c7726cc38cde7",
+      "url": "https://github.com/timdewet/MycoMorph/releases/download/models-2026-11/mtb-2026-11_seed43.pth"
+    },
+    {
+      "file": "mtb-2026-11_seed44.pth",
+      "seed": 44,
+      "sha256": "edcab9dc11deac2c3e43f9498ba779d55725ce9adb7dda16c55b81366e3bd915",
+      "url": "https://github.com/timdewet/MycoMorph/releases/download/models-2026-11/mtb-2026-11_seed44.pth"
+    }
+  ],
+  "weights_url": "https://github.com/timdewet/MycoMorph/releases/tag/models-2026-11",
+  "in_channels": 3,
+  "num_classes": 2,
+  "class_names": [
+    "good",
+    "bad"
+  ],
+  "channels": "[phase, mask, log-area]",
+  "organism": "Mycobacterium tuberculosis",
+  "summary": "M. tuberculosis cell-quality classifier (November 2026). Three ImageNet ResNet18 networks; P(bad) is their mean over the 8 flips and rotations of each crop. Crops are cut at 64 px and upsampled to 128 px, as the training crops were.",
+  "label_criteria": "Bad = out of focus, clumped, debris, or cut off at the image edge. Dividing cells are good.",
+  "trainer": "ModelPrep train() (MycoMorph 0.6.1, commit 32f3e66) with this ResNet18",
+  "training_data": "The cells labelled for mtb-2026-06: 3,560 cells on 72 fields from two imaging sessions (see that preset).",
+  "imaging": "Phase contrast, Plan-Apochromat 100x/1.4 Oil Ph3, Axiocam 506 without binning (0.072 um per pixel). A 5-slice z-stack, 0.32 um apart, combined by MycoMorph's extended depth of field. Segmented with Cellpose-SAM (cpsam weights, automatic diameter) using a Cellpose 4 release whose exact version was not recorded. The edge and debris rules were off when the training crops were made (the training run's manifest records use_rules: false).",
+  "labels": "All 3,560 mtb-2026-06 labels as stored, including the 1,060 cells that preset held out. No labels were changed.",
+  "training": "ImageNet ResNet18 (torchvision IMAGENET1K_V1) fine-tuned end to end on [phase, mask, log-area] crops stored at 64 px and upsampled to 128 px: phase repeated to RGB and ImageNet-normalised, mask and area added as conv1 channels initialised at zero. AdamW, learning rate 1e-4, batch 32, up to 40 epochs, early stopping after 15, 20% of cells for validation, best validation accuracy kept. Seeds 42, 43, 44 (best epochs 24, 31, 27). The recipe was chosen by field-grouped 5-fold cross-validation on these labels, then locked before any test.",
+  "performance": "Cross-validation on the training labels (5 field-grouped folds): accuracy 0.807, ROC AUC 0.893, against 0.744 and 0.825 for the June recipe. Independent test session (MycoMorph paper, Figure 3): 95.1% agreement with hand labels against 94.4% for mtb-2026-06 (difference not significant); ROC AUC 0.928 against 0.881.",
+  "intended_use": "M. tuberculosis phase-contrast images at 0.072 um per pixel, without binning, like the training data. Not for binned images: the model's cell-size input is measured in pixels. Retrain with ModelPrep for other organisms, reporters or imaging setups.",
+  "decision_threshold_note": "No tuned threshold: a cell is removed when P(bad) >= 0.5, MycoMorph's default rule.",
+  "trained": "2026-11-25",
+  "training_record": "assets/models/mtb-2026-11/"
+}

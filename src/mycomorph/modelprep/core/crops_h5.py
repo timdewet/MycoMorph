@@ -332,15 +332,18 @@ class HDF5CropsReader:
             condition=str(self._conditions[idx]),
         )
 
-    def get_classifier_batch(self, indices: Sequence[int]) -> np.ndarray:
-        """Return ``(N, 3, classifier_size, classifier_size)`` ready for
-        ``CellQualityClassifier.predict_batch``."""
+    def get_classifier_batch(self, indices: Sequence[int],
+                             size: Optional[int] = None) -> np.ndarray:
+        """Return ``(N, 3, size, size)`` ready for ``predict_batch``.
+
+        ``size`` defaults to ``classifier_size``; pass a model's
+        ``input_size`` (``mycomorph.core.quality_model``) to score with it."""
+        size = int(size or self._classifier_size)
         idx = np.asarray(list(indices), dtype=np.int64)
         if idx.size == 0:
-            return np.zeros((0, 3, self._classifier_size, self._classifier_size),
-                            dtype=np.float32)
+            return np.zeros((0, 3, size, size), dtype=np.float32)
         rows = self._raw_batch(idx)
-        return self._project_batch(rows, self._areas_px[idx])
+        return self._project_batch(rows, self._areas_px[idx], size)
 
     def iter_records(
         self,
@@ -390,11 +393,11 @@ class HDF5CropsReader:
         self,
         rows: np.ndarray,
         areas_px: np.ndarray,
+        size: Optional[int] = None,
     ) -> np.ndarray:
         """Vectorised version of ``_project_single`` over a batch."""
-        from skimage.transform import resize
+        from mycomorph.core.quality_model import project_pairs
 
-        n = rows.shape[0]
         pair = np.stack(
             [
                 rows[:, self._phase_channel_idx],
@@ -402,26 +405,7 @@ class HDF5CropsReader:
             ],
             axis=1,
         )  # (N, 2, native, native)
-
-        if pair.shape[-1] != self._classifier_size:
-            resized = np.zeros(
-                (n, 2, self._classifier_size, self._classifier_size),
-                dtype=np.float32,
-            )
-            for i in range(n):
-                for c in range(2):
-                    resized[i, c] = resize(
-                        pair[i, c],
-                        (self._classifier_size, self._classifier_size),
-                        order=1,
-                        preserve_range=True,
-                        anti_aliasing=True,
-                    )
-            pair = resized
-
-        pair[:, 1] = (pair[:, 1] > 0.5).astype(np.float32)
-        pair[:, 0] = np.clip(pair[:, 0], 0.0, 1.0).astype(np.float32)
-        return _append_area_channel_batch(pair, true_areas_px=areas_px)
+        return project_pairs(pair, areas_px, int(size or self._classifier_size))
 
 
 def _decode(s) -> str:

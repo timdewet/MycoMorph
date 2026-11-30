@@ -244,14 +244,14 @@ def _score_cells(reader, indices, model_path, progress_cb, should_cancel,
     batch_size = 256
     try:
         if todo.size:
-            from mycomorph.core.cell_quality_classifier import CellQualityClassifier
+            from mycomorph.core.quality_model import QualityModel
 
-            clf = CellQualityClassifier(str(model_path), in_channels=3)
+            clf = QualityModel(model_path)
             for lo in range(0, len(todo), batch_size):
                 if should_cancel is not None and should_cancel():
                     raise PoolCancelled()
                 hi = min(lo + batch_size, len(todo))
-                batch = reader.get_classifier_batch(todo[lo:hi].tolist())
+                batch = reader.get_classifier_batch(todo[lo:hi].tolist(), size=clf.input_size)
                 _, probs = clf.predict_batch(batch)
                 new_scores[lo:hi] = probs[:, 0]
                 if cache is not None:

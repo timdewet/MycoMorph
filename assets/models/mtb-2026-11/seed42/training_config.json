@@ -1,0 +1,53 @@
+{
+  "in_channels": 3,
+  "num_classes": 2,
+  "class_names": [
+    "good",
+    "bad"
+  ],
+  "n_train": 2848,
+  "n_val": 712,
+  "n_test": 0,
+  "n_holdout": 0,
+  "eval_split": "val",
+  "split_note": "2-way stratified split (val=20%)",
+  "class_counts": {
+    "good": 1417,
+    "bad": 2143
+  },
+  "eval_class_counts": {
+    "good": 283,
+    "bad": 429
+  },
+  "best_val_acc": 0.8061797752808989,
+  "best_epoch": 24,
+  "eval_acc": 0.8061797752808989,
+  "balanced_acc": 0.801279992092713,
+  "majority_baseline": 0.6025280898876404,
+  "roc_auc": 0.8936881728401163,
+  "average_precision": 0.9272621416557119,
+  "decision_threshold": 0.4475037157535553,
+  "confusion": {
+    "tn": 220,
+    "fp": 63,
+    "fn": 75,
+    "tp": 354
+  },
+  "total_epochs": 39,
+  "lr": 0.0001,
+  "batch_size": 32,
+  "patience": 15,
+  "val_fraction": 0.2,
+  "test_fraction": 0,
+  "seed": 42,
+  "freeze_backbone": false,
+  "trainer": "modelprep",
+  "trainer_version": "0.6.1",
+  "provenance": {
+    "species": "mtb",
+    "h5": "all_crops.h5",
+    "n_cells": 3560,
+    "cell_uids_sha256": "da70bfda2d06758ee5ffdb5ab0f316c185e6b404700c7858c25912aab2b7c5e9",
+    "recipe": "shared ResNet18 128px, June settings, 2-way split; see LOCKED_RECIPE.md"
+  }
+}

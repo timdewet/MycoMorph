@@ -168,14 +168,19 @@ Segmentation uses Cellpose-SAM. The default model is `cpsam`, pinned so that mas
 
 ### Cell-quality classifier
 
-On the **Segment & Classify** page, Classify offers four choices:
+On the **Segment & Classify** page, Classify offers these choices:
 
 - **none (rules only)**: the edge and debris filter on its own.
-- **mtb-2026-06**: the bundled *M. tuberculosis* model, trained on unbinned (0.072 µm per pixel) phase-contrast images of CRISPRi knockdown strains. Not for binned images.
-- **msm-2026-06**: the bundled *M. smegmatis* model, trained on unbinned images from DNA-damage experiments, including many filamenting cells.
-- **custom…**: your own `.pth`. **Trained run** lists the CNN models you trained in [ModelPrep](#modelprep-label-cells-and-train-the-classifier) by name; picking one selects custom… and that model. Feature models aren't listed, because Classify can't use them. **Browse…** takes any other `.pth`.
+- **mtb-2026-11** and **msm-2026-11**: the *M. tuberculosis* and *M. smegmatis* models used in the MycoMorph paper. Each is three ImageNet ResNet18 networks trained on the June 2026 labels, and a cell's P(bad) is their mean over the 8 flips and rotations of its crop. They agree with hand labels more often than the June models (*M. smegmatis* 86.7% against 82.3% on independent test plates). They are also slower: each cell takes 24 ResNet18 passes (3 networks × 8 orientations) instead of one small-CNN pass. On an Apple M-series GPU they score about 90 cells per second, against about 13,000 for the June models; on a CPU about 7, against about 1,200. So use a GPU for large runs.
+- **mtb-2026-06**: the June 2026 *M. tuberculosis* model, a small CNN trained on unbinned (0.072 µm per pixel) phase-contrast images of CRISPRi knockdown strains. Not for binned images.
+- **msm-2026-06**: the June 2026 *M. smegmatis* model, a small CNN trained on unbinned images from DNA-damage experiments, including many filamenting cells.
+- **custom…**: your own model, a `.pth` or a model `.json` (below). **Trained run** lists the CNN models you trained in [ModelPrep](#modelprep-label-cells-and-train-the-classifier) by name; picking one selects custom… and that model. Feature models aren't listed, because Classify can't use them. **Browse…** takes any other model file.
 
-Each preset's `src/mycomorph/core/models/<name>_best_model.json` describes its training data, imaging, labels, training and intended use. Its training record and curves are in `assets/models/<name>/`.
+The June presets' `src/mycomorph/core/models/<name>_best_model.json` and the 2026-11 presets' `src/mycomorph/core/models/<name>.json` describe their training data, imaging, labels, training and intended use. Their training records and curves are in `assets/models/<name>/`, with one `seed<N>/` folder per network for the 2026-11 presets.
+
+The 2026-11 presets are model manifests: the `.json` lists the three weight files and their SHA-256 checksums. The weights (45 MB each, 270 MB for both presets) are not in the repository but on the [models-2026-11 release](https://github.com/timdewet/MycoMorph/releases/tag/models-2026-11). The first time you classify with a 2026-11 preset, MycoMorph downloads its three files into `~/.mycomorph/models/` and keeps each only if its checksum matches. After that it works offline. To download in advance, for example before working offline, run `modelprep-cli models --download`. MycoMorph looks for the files next to the manifest, then in any folder named in the `MYCOMORPH_MODELS_DIR` environment variable (downloads go to the first one), then in `~/.mycomorph/models/`. Set `MYCOMORPH_NO_DOWNLOAD=1` to stop downloads; Classify then names any file it is missing.
+
+Each 2026-11 model cuts a cell's crop the way its training crops were cut: *M. smegmatis* crops at 128 px; *M. tuberculosis* crops at 64 px, then upsampled to the network's 128 px.
 
 By default, a cell is kept only if the classifier calls it good with P(good) at or above the **Confidence threshold** slider (0.5 by default; higher is stricter). Models trained in ModelPrep store a tuned decision threshold in a `training_config.json` next to the `.pth`. When that file is present, you can tick **Use the model's tuned threshold** to keep a cell only if P(bad) is below that threshold. This is off by default.
 
@@ -205,10 +210,10 @@ Closing MycoMorph also closes its ModelPrep window. ModelPrep offers to save any
    - check your own consistency by relabelling a blind sample (**More ▾ > Consistency check…**).
 
    The [labelling rubric](docs/modelprep/labelling_rubric.md) is where the lab writes down what "good" and "bad" mean.
-3. **Fine-tune**. **Start training** needs at least 20 training labels. Training fine-tunes the selected model by default, reports metrics on the hold-out set when there is one, and picks a decision threshold. When the run's features table and a hold-out set are available, a feature-based model (morphology, field-of-view context, focus, and fragment features) is trained alongside it, for comparison.
+3. **Fine-tune**. **Start training** needs at least 20 training labels. Training fine-tunes the selected model by default, reports metrics on the hold-out set when there is one, and picks a decision threshold. Without fine-tuning, **Network** chooses what to train: the small CNN (64-px crops, trained from scratch) or ResNet18 (128-px crops, starting from ImageNet weights, which torchvision downloads once). The 2026-11 presets are ResNet18. They also average three seeds, which only `modelprep-cli train --seeds` does. When the run's features table and a hold-out set are available, a feature-based model (morphology, field-of-view context, focus, and fragment features) is trained alongside it, for comparison.
 4. **Models**. Lists every trained run with its metrics and ROC / PR curves. From here you can use a run for labelling, export it (**Export for MycoMorph…** copies the weights and training record to a folder you choose), delete it, or run a learning curve to see whether more labels would still help.
 
-Trained runs are saved in `~/.modelprep/models/`: a CNN run in `<name>_<date>/` as `best_model.pth`, and its feature model in `<name>-features_<date>/` as `feature_model.joblib`, each with `training_config.json` and `metrics.json`. CNN runs appear under **Trained run** on MycoMorph's Classify page, and the tuned threshold Classify can offer is the one in `training_config.json`. `~/.modelprep/` also holds ModelPrep's settings, learning curves, and a cache of model scores. The folder keeps its name from when ModelPrep was a separate app, so runs trained then are still listed.
+Trained runs are saved in `~/.modelprep/models/`: a CNN run in `<name>_<date>/` as `best_model.pth` (an ensemble from `--seeds` as `model.json` with one `seed<N>/` folder per model), and its feature model in `<name>-features_<date>/` as `feature_model.joblib`, each with `training_config.json` and `metrics.json`. CNN runs appear under **Trained run** on MycoMorph's Classify page, and the tuned threshold Classify can offer is the one in `training_config.json`. `~/.modelprep/` also holds ModelPrep's settings, learning curves, and a cache of model scores. The folder keeps its name from when ModelPrep was a separate app, so runs trained then are still listed.
 
 ### ModelPrep on the command line
 
@@ -217,12 +222,12 @@ Trained runs are saved in `~/.modelprep/models/`: a CNN run in `<name>_<date>/` 
 | Command | Purpose |
 | --- | --- |
 | `modelprep-cli info --h5 <all_crops.h5>` | Describe an HDF5 file: cells, channels, schema, metadata |
-| `modelprep-cli models` | List the bundled classifier presets |
-| `modelprep-cli verify-model` | Check that a `.pth` loads and runs |
+| `modelprep-cli models` | List the bundled classifier presets and whether their weights are downloaded; `--download` fetches missing ones |
+| `modelprep-cli verify-model` | Check that a `.pth` or model `.json` loads and runs |
 | `modelprep-cli doctor` | Report versions, the compute device, and the presets |
 | `modelprep-cli label` | Open the interactive labeller |
 | `modelprep-cli review` | Review and correct a model's predictions |
-| `modelprep-cli train` | Train the CNN from labelled crops |
+| `modelprep-cli train` | Train the CNN from labelled crops. `--architecture resnet18 --seeds 42,43,44` trains the way the 2026-11 presets were trained, and writes a `model.json` that averages the seeds |
 | `modelprep-cli feature-model` | Train the feature-based classifier |
 | `modelprep-cli evaluate` | Score a saved model on the current hold-out set |
 | `modelprep-cli learning-curve` | Train on growing subsets of the labels and score each on the hold-out set |
