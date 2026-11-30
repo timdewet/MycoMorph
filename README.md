@@ -260,7 +260,7 @@ The **Analysis** page plots a UMAP of per-condition profiles. Profiles are built
 | `mycomorph-focus process` | Pick best-focus slices from a CZI and write OME-TIFFs |
 | `mycomorph-focus review` / `label` / `compare` | Sample scenes, label best slices by hand, and score the focus metrics against those labels |
 
-Each command takes `--help`. `mycomorph-cli label`, `review`, and `train` have moved to ModelPrep: they now print the `modelprep-cli` command to use and exit. `mycomorph-focus process` defaults to whole-field focus with the `vollath_f4` metric. The GUI defaults to EDF with the ensemble metric. By default, `process` moves the source CZI into `raw/` when it succeeds; pass `--no-archive` to leave it in place.
+Each command takes `--help`. `mycomorph-cli label`, `review`, and `train` have moved to ModelPrep: they now print the `modelprep-cli` command to use and exit. `mycomorph-focus process` has the same focus defaults as the app: extended depth of field, and the ensemble metric if you choose whole-field focus. So do the Python options (`mycomorph.core.api.FocusOpts` and `mycomorph.core.focus.pipeline.Options`). Earlier versions defaulted to whole-field focus with the `vollath_f4` metric on the command line and in `Options`; to keep that behaviour, pass `--focus-mode whole --metric vollath_f4`, or `Options(focus_mode="whole", metric="vollath_f4")`. By default, `process` moves the source CZI into `raw/` when it succeeds; pass `--no-archive` to leave it in place.
 
 `scripts/` holds maintenance tools for the morphology library, each run as `python scripts/<name>.py --help`:
 

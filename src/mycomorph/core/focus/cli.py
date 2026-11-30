@@ -8,10 +8,10 @@ from pathlib import Path
 import typer
 
 from . import focus
-from .pipeline import TILES_REMOVED_MESSAGE, Options, process_czi
+from .pipeline import DEFAULT_FOCUS_MODE, TILES_REMOVED_MESSAGE, Options, process_czi
 from .review import review_czi
 
-_FOCUS_MODES = ("whole", "edf")
+_FOCUS_MODES = ("edf", "whole")
 
 app = typer.Typer(add_completion=False, help="Pick the in-focus slice from Zeiss CZI Z-stacks.")
 
@@ -43,7 +43,11 @@ def process(
     metric: str = typer.Option(
         focus.DEFAULT_METRIC,
         "--metric",
-        help=f"Focus metric used to pick the best slice. One of: {', '.join(focus.METRIC_NAMES)}",
+        help=(
+            "Focus metric used to pick the best slice in 'whole' mode "
+            "('edf' does not use it). "
+            f"One of: {', '.join(focus.METRIC_NAMES)}"
+        ),
     ),
     no_archive: bool = typer.Option(
         False, "--no-archive", help="Do not move the original CZI into raw/ on success."
@@ -51,22 +55,34 @@ def process(
     crop: float = typer.Option(
         1.0,
         "--crop",
-        help="Score only the central fraction of each slice (0<crop<=1). 0.7 ignores edges.",
+        help=(
+            "Score only the central fraction of each slice (0<crop<=1). "
+            "0.7 ignores edges. 'whole' mode only."
+        ),
     ),
     preblur: float = typer.Option(
-        0.0, "--preblur", help="Gaussian pre-blur sigma before scoring (suppress pixel noise)."
+        0.0,
+        "--preblur",
+        help="Gaussian pre-blur sigma before scoring (suppress pixel noise). 'whole' mode only.",
     ),
     focus_mode: str = typer.Option(
-        "whole",
+        DEFAULT_FOCUS_MODE,
         "--focus-mode",
         help=(
             "How to pick focus across the FOV. "
-            "'whole' picks one Z per FOV (default). "
-            "'edf' picks Z per pixel for an extended depth of field result."
+            "'edf' (extended depth of field) takes each pixel from the Z-plane "
+            "where it is sharpest. "
+            "'whole' keeps the single best Z-plane of each FOV, scored by --metric."
         ),
     ),
 ) -> None:
-    """Process a single CZI: pick best-focus slices and write OME-TIFFs per scene."""
+    """Process a single CZI: pick best-focus slices and write OME-TIFFs per scene.
+
+    Defaults match the app's Focus page: extended depth of field ('edf'),
+    and the 'ensemble' metric when 'whole' mode is chosen. For the
+    single-plane, Vollath F4 behaviour of earlier versions, pass
+    --focus-mode whole --metric vollath_f4.
+    """
     if metric not in focus.METRIC_NAMES:
         typer.echo(f"unknown metric {metric!r}; choose from {focus.METRIC_NAMES}", err=True)
         raise typer.Exit(code=2)
@@ -109,9 +125,12 @@ def process(
             )
     else:
         for r in result.scene_results:
-            typer.echo(
-                f"scene {r.scene_index:02d}: chose Z={r.chosen_z} -> {r.output_path.name}"
-            )
+            # EDF draws each pixel from its own plane; report the mean.
+            if opts.focus_mode == "edf":
+                picked = f"EDF, mean Z={r.chosen_z}"
+            else:
+                picked = f"chose Z={r.chosen_z}"
+            typer.echo(f"scene {r.scene_index:02d}: {picked} -> {r.output_path.name}")
 
 
 @app.command()

@@ -24,6 +24,9 @@ from .io_czi import Scene
 # it refuses Z-stacks rather than silently choosing a plane.
 FocusMode = Literal["whole", "edf", "none"]
 
+# Same as the app's Focus page; tests/test_focus_defaults.py keeps them equal.
+DEFAULT_FOCUS_MODE: FocusMode = "edf"
+
 # Shown wherever an old script, command line or saved configuration still
 # asks for the tiled mode: failing is safer than quietly writing images
 # focused another way.
@@ -57,9 +60,11 @@ class Options:
     # the existence of 01_split_and_focused/ outputs, so the move is just
     # cosmetic. Users who want the tidy-up can enable it explicitly.
     archive_original: bool = False
+    # crop_fraction, preblur_sigma and metric only affect "whole" mode,
+    # which scores whole Z-planes; "edf" does not use them.
     crop_fraction: float = 1.0
     preblur_sigma: float = 0.0
-    focus_mode: FocusMode = "whole"
+    focus_mode: FocusMode = DEFAULT_FOCUS_MODE
     # When True, each fluorescence channel gets a companion ``<name>_MIP``
     # max-intensity projection channel in addition to the focused slice.
     # Default is False so focus output has the same channel count as the CZI.

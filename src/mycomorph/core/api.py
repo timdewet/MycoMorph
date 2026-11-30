@@ -171,6 +171,9 @@ def split_plate(
 
 @dataclass
 class FocusOpts:
+    # The defaults are the app's Focus page defaults, and the same as
+    # focus.pipeline.Options and `mycomorph-focus process`
+    # (tests/test_focus_defaults.py keeps them equal).
     # Scores the Z-planes in "whole" mode; one of focus.METRIC_NAMES.
     # "edf" does not use it.
     metric: str = "ensemble"
