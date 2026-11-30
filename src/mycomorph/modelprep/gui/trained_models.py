@@ -67,9 +67,12 @@ class TrainedModel:
 
     @property
     def weights(self) -> Path:
-        """Path to the model artefact (a CNN checkpoint or a feature model)."""
+        """Path to the model artefact (a CNN checkpoint, an ensemble manifest
+        from ``modelprep-cli train --seeds``, or a feature model)."""
         if self.model_type == "features":
             return self.dir / "feature_model.joblib"
+        if (self.dir / "model.json").is_file():
+            return self.dir / "model.json"
         return self.dir / "best_model.pth"
 
     def label(self) -> str:
@@ -101,9 +104,14 @@ def list_trained_models() -> list[TrainedModel]:
     for d in sorted(root.glob("*"), reverse=True):
         has_cnn = (d / "best_model.pth").exists()
         has_features = (d / "feature_model.joblib").exists()
-        if not (has_cnn or has_features):
+        has_ensemble = (d / "model.json").exists()
+        if not (has_cnn or has_features or has_ensemble):
             continue
         cfg = _read_config(d)
+        if not cfg and has_ensemble:
+            # An ensemble's root has no config; show its first member's.
+            members = sorted(p.parent for p in d.glob("seed*/training_config.json"))
+            cfg = _read_config(members[0]) if members else {}
         prov = cfg.get("provenance") or {}
         name, created = _split_dir_name(d.name)
         out.append(TrainedModel(

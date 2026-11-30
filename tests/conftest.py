@@ -6,6 +6,14 @@ import numpy as np
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def no_model_downloads(monkeypatch):
+    """Never download model weights in tests: the 2026-11 presets' manifests
+    point at the GitHub release, and a missing file would otherwise be fetched
+    (45 MB each). Tests of the download itself use file:// URLs and lift this."""
+    monkeypatch.setenv("MYCOMORPH_NO_DOWNLOAD", "1")
+
+
 @pytest.fixture
 def rng():
     """Deterministic numpy Generator for reproducible synthetic data."""

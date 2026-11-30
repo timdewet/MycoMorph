@@ -550,13 +550,43 @@ class ClassifyOpts:
 
 
 # Bundled model presets. Resolved via importlib.resources so the lookup
-# works in editable installs, wheels, and zipapps alike — the .pth files
-# are shipped with the package via [tool.setuptools.package-data].
+# works in editable installs, wheels, and zipapps alike — the .pth and .json
+# files are shipped with the package via [tool.setuptools.package-data].
+_MODELS_DIR = _pkg_files("mycomorph.core") / "models"
 PRESET_MODELS: dict[str, Path] = {
-    # Descriptions of what each was trained on: <name>_best_model.json.
-    "mtb-2026-06": Path(str(_pkg_files("mycomorph.core") / "models" / "mtb-2026-06_best_model.pth")),
-    "msm-2026-06": Path(str(_pkg_files("mycomorph.core") / "models" / "msm-2026-06_best_model.pth")),
+    # June 2026 small CNNs: one .pth each; what each was trained on is in
+    # <name>_best_model.json.
+    "mtb-2026-06": Path(str(_MODELS_DIR / "mtb-2026-06_best_model.pth")),
+    "msm-2026-06": Path(str(_MODELS_DIR / "msm-2026-06_best_model.pth")),
+    # November 2026 ResNet18 ensembles (the MycoMorph paper's quality filter):
+    # manifests listing 3 member .pth files each, found beside the manifest or
+    # in ~/.mycomorph/models (see mycomorph.core.quality_model).
+    "mtb-2026-11": Path(str(_MODELS_DIR / "mtb-2026-11.json")),
+    "msm-2026-11": Path(str(_MODELS_DIR / "msm-2026-11.json")),
 }
+
+
+def fetch_model_weights(model_path, progress_cb: ProgressCB = _noop) -> None:
+    """Download a model manifest's missing weights now (they otherwise download
+    on first use), reporting each file in steps of 10% through ``progress_cb``."""
+    from .quality_model import load_model_spec, missing_weights
+
+    missing = missing_weights(model_path)
+    if not missing:
+        return
+    progress_cb(0.0, f"Downloading {len(missing)} weight file(s) for "
+                     f"{Path(model_path).stem} (first use only)…")
+    shown: dict[str, int] = {}
+
+    def report(name: str, done: int, total: int) -> None:
+        if not total:
+            return
+        step = int(10 * done / total)
+        if shown.get(name) != step:
+            shown[name] = step
+            progress_cb(0.0, f"  {name}: {done / 1e6:.0f} of {total / 1e6:.0f} MB")
+
+    load_model_spec(model_path, progress=report)
 
 
 def resolve_classifier_preset(name: str) -> Path:
@@ -605,6 +635,8 @@ def classify_filter_tiff(
         warnings.warn(CPSAM_V2_CLASSIFIER_WARNING, UserWarning, stacklevel=2)
         progress_cb(0.0, f"WARNING: {tiff_path.name} was segmented with "
                          f"{seg_model}. {CPSAM_V2_CLASSIFIER_WARNING}")
+    if opts.model_path is not None:
+        fetch_model_weights(opts.model_path, progress_cb)
     progress_cb(0.0, f"Loading segmented hyperstack {tiff_path.name}")
     data, _meta = load_hyperstack(tiff_path)        # (N_FOV, C, Y, X)
     n_fov = data.shape[0]

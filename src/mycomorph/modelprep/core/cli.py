@@ -45,8 +45,10 @@ def _bundled_models_dir() -> Path:
 
 
 def list_preset_models() -> dict[str, Path]:
-    """Return {preset_name: absolute_path} for every ``.pth`` in the bundled
-    models directory."""
+    """Return {preset_name: absolute_path} for every ``.pth`` and every model
+    manifest (``mycomorph.core.quality_model``) in the bundled models directory."""
+    from mycomorph.core.quality_model import is_manifest
+
     models_dir = _bundled_models_dir()
     if not models_dir.exists():
         return {}
@@ -56,7 +58,10 @@ def list_preset_models() -> dict[str, Path]:
         if name.endswith("_best_model"):
             name = name[: -len("_best_model")]
         presets[name] = pth
-    return presets
+    for manifest in sorted(models_dir.glob("*.json")):
+        if is_manifest(manifest):
+            presets[manifest.stem] = manifest
+    return dict(sorted(presets.items()))
 
 
 def resolve_classifier_preset(name: str) -> Path:
@@ -142,14 +147,35 @@ def info(
 
 
 @app.command()
-def models() -> None:
-    """List bundled classifier presets."""
+def models(
+    download: bool = typer.Option(
+        False, "--download",
+        help="Download the presets' missing weights now (they otherwise download "
+             "on first use), e.g. before working offline.",
+    ),
+) -> None:
+    """List bundled classifier presets and whether their weights are here."""
+    from mycomorph.core.api import fetch_model_weights
+    from mycomorph.core.quality_model import download_dir, missing_weights
+
     presets = list_preset_models()
     if not presets:
         typer.echo("(no bundled presets)")
         return
     for name, path in presets.items():
-        typer.echo(f"  {name:12s}  {path}")
+        missing = missing_weights(path)
+        if missing and download:
+            try:
+                fetch_model_weights(path, lambda _f, msg: typer.echo(f"    {msg}"))
+            except (OSError, ValueError) as e:
+                typer.echo(f"ERROR: {e}", err=True)
+                raise typer.Exit(code=1)
+            missing = missing_weights(path)
+        note = (f"  ({len(missing)} weight file(s) not downloaded yet)" if missing else "")
+        typer.echo(f"  {name:12s}  {path}{note}")
+    if not download and any(missing_weights(p) for p in presets.values()):
+        typer.echo(f"Missing weights download on first use, or now with --download, "
+                   f"into {download_dir()}.")
 
 
 @app.command(name="verify-model")
@@ -172,11 +198,10 @@ def verify_model(
 
     import numpy as np
 
-    from mycomorph.core.cell_quality_classifier import (
-        CLASS_NAMES, NUM_CLASSES, CROP_SIZE, CellQualityClassifier,
-    )
+    from mycomorph.core.cell_quality_classifier import CLASS_NAMES, NUM_CLASSES
+    from mycomorph.core.quality_model import QualityModel
 
-    # Resolve a bundled preset name or a direct .pth path.
+    # Resolve a bundled preset name or a direct .pth / manifest path.
     try:
         model_path = resolve_classifier_preset(model)
     except FileNotFoundError as e:
@@ -184,8 +209,11 @@ def verify_model(
         raise typer.Exit(code=2)
 
     try:
-        clf = CellQualityClassifier(str(model_path), in_channels=in_channels, device="cpu")
-        dummy = np.zeros((2, in_channels, CROP_SIZE, CROP_SIZE), dtype=np.float32)
+        if in_channels != 3:
+            raise ValueError(f"quality models take 3 channels, not {in_channels}")
+        clf = QualityModel(model_path, device="cpu")
+        size = clf.input_size
+        dummy = np.zeros((2, in_channels, size, size), dtype=np.float32)
         idxs, probs = clf.predict_batch(dummy)
         if probs.shape != (2, NUM_CLASSES):
             raise ValueError(f"unexpected output shape {probs.shape}, expected (2, {NUM_CLASSES})")
@@ -197,9 +225,15 @@ def verify_model(
         )
         raise typer.Exit(code=1)
 
+    spec = clf.spec
     typer.echo(
         f"OK: {model_path.name} loads as a {in_channels}-channel classifier "
-        f"({NUM_CLASSES} classes {CLASS_NAMES}); synthetic batch → probs {probs.shape}. "
+        f"({NUM_CLASSES} classes {CLASS_NAMES}; {spec.architecture}, "
+        f"{len(spec.members)} model{'s' if len(spec.members) > 1 else ''}, "
+        f"{spec.input_size}-px input"
+        + (f" cut at {spec.crop_size} px" if spec.crop_size != spec.input_size else "")
+        + (", averaged over 8 flips/rotations" if spec.tta == "dihedral8" else "")
+        + f"); synthetic batch → probs {probs.shape}. "
         f"Ready to drop into MycoMorph's Custom-model picker."
     )
     cfg = model_path.parent / "training_config.json"
@@ -270,7 +304,23 @@ def doctor() -> None:
 
     presets = list_preset_models()
     typer.echo(f"  presets: {sorted(presets) or '(none)'}")
+    from mycomorph.core.quality_model import (
+        MissingModelWeights, is_manifest, load_model_spec, sha256_file,
+    )
+
     for name, p in presets.items():
+        if is_manifest(p):
+            try:
+                spec = load_model_spec(p, fetch=False)
+                bad = [m.name for m, sha in zip(spec.members, spec.member_sha256)
+                       if sha and sha256_file(m) != sha]
+                status = f"SHA MISMATCH ({', '.join(bad)})" if bad else "OK"
+            except MissingModelWeights:
+                status = "weights not downloaded yet (they download on first use)"
+            except Exception as e:  # noqa: BLE001
+                status = f"unreadable ({e})"
+            typer.echo(f"    {name}: integrity {status}")
+            continue
         sidecar = p.with_suffix(".json")
         if sidecar.exists():
             try:
@@ -470,11 +520,36 @@ def train(
              "labels.csv) when one exists, as the GUI does. --no-holdout splits "
              "the training labels internally instead. Test cells are never trained on.",
     ),
+    architecture: Optional[str] = typer.Option(
+        None, "--architecture",
+        help="'cnn' (small CNN, 64-px crops) or 'resnet18' (ImageNet ResNet18, "
+             "128-px crops; the 2026-11 presets' network). Default: the "
+             "--pretrained model's, else 'cnn'.",
+    ),
+    seeds: Optional[str] = typer.Option(
+        None, "--seeds",
+        help="Comma-separated seeds, e.g. '42,43,44': train one model per seed "
+             "(in seed<N>/ under the output) and write a model.json manifest "
+             "that averages them. MycoMorph takes the manifest as the model. "
+             "Overrides --seed.",
+    ),
+    tta: bool = typer.Option(
+        True, "--tta/--no-tta",
+        help="With --seeds: the manifest also averages over the 8 flips and "
+             "rotations of each crop, as the 2026-11 presets do.",
+    ),
 ) -> None:
-    """Train the binary cell-quality CNN from labelled HDF5 crops."""
+    """Train the binary cell-quality CNN from labelled HDF5 crops.
+
+    To train like the 2026-11 presets: --architecture resnet18 --seeds 42,43,44
+    (learning rate 1e-4, 40 epochs and patience 15 are resnet18's defaults).
+    """
     import numpy as np
 
     from mycomorph.core.cell_quality_classifier import CLASS_NAMES, NUM_CLASSES
+    from mycomorph.core.quality_model import (
+        ARCHITECTURES, INPUT_SIZE, load_model_spec, write_manifest,
+    )
     from .crop_provenance import crop_options
     from .labels_store import LABELS_SCHEMA_VERSION, cell_uids_sha256
     from .train_classifier import train as run_train
@@ -497,7 +572,34 @@ def train(
             typer.echo(f"ERROR: {e}", err=True)
             raise typer.Exit(code=2)
 
-    defaults = FINE_TUNE_DEFAULTS if pretrained_path else SCRATCH_DEFAULTS
+    if architecture is not None and architecture not in ARCHITECTURES:
+        typer.echo(f"ERROR: --architecture must be one of {ARCHITECTURES}, got {architecture!r}",
+                   err=True)
+        raise typer.Exit(code=2)
+    if pretrained_path is not None:
+        try:
+            base_arch = load_model_spec(pretrained_path).architecture
+        except (FileNotFoundError, ValueError) as e:
+            typer.echo(f"ERROR: {e}", err=True)
+            raise typer.Exit(code=2)
+        if architecture is not None and architecture != base_arch:
+            typer.echo(f"ERROR: --pretrained {pretrained} is a {base_arch} model, "
+                       f"not {architecture}.", err=True)
+            raise typer.Exit(code=2)
+        architecture = base_arch
+    architecture = architecture or "cnn"
+    try:
+        seed_list = [int(x) for x in seeds.split(",") if x.strip()] if seeds else [seed]
+    except ValueError:
+        typer.echo(f"ERROR: --seeds must be comma-separated integers, got {seeds!r}", err=True)
+        raise typer.Exit(code=2)
+    if len(set(seed_list)) != len(seed_list) or not seed_list:
+        typer.echo(f"ERROR: --seeds must list distinct seeds, got {seeds!r}", err=True)
+        raise typer.Exit(code=2)
+
+    # The ImageNet ResNet18 is fine-tuned, so it takes the fine-tuning defaults.
+    defaults = (FINE_TUNE_DEFAULTS if pretrained_path or architecture == "resnet18"
+                else SCRATCH_DEFAULTS)
     epochs = epochs if epochs is not None else defaults["epochs"]
     lr = lr if lr is not None else defaults["lr"]
 
@@ -508,7 +610,8 @@ def train(
         else:
             output = _default_output_dir()
 
-    reader = HDF5CropsReader(h5_path)
+    reader = HDF5CropsReader(h5_path, classifier_size=INPUT_SIZE[architecture])
+    native_crop_size = reader.native_crop_size
     store = LabelsStore(labels_dir_path)
     try:
         crops, labels, used_uids = store.to_training_dataset(reader)
@@ -524,8 +627,14 @@ def train(
 
     typer.echo(f"Training on {len(used_uids)} labelled cells "
                f"(crops shape={crops.shape}, labels shape={labels.shape})")
-    typer.echo(f"  {'fine-tuning from ' + pretrained_path.name if pretrained_path else 'from scratch'}: "
-               f"epochs={epochs} lr={lr:g}")
+    if pretrained_path:
+        start = f"fine-tuning from {pretrained_path.name}"
+    elif architecture == "cnn":
+        start = "from scratch"
+    else:
+        start = "from ImageNet weights"
+    seeds_note = f", seeds {', '.join(map(str, seed_list))}" if len(seed_list) > 1 else ""
+    typer.echo(f"  {architecture}, {start}: epochs={epochs} lr={lr:g}{seeds_note}")
     if len(eval_labels):
         typer.echo(f"  evaluating on the frozen hold-out: {len(eval_labels)} cells")
     elif holdout:
@@ -549,25 +658,56 @@ def train(
         "entry_point": "modelprep-cli train",
     }
 
-    summary = run_train(
-        crops=crops,
-        labels=labels,
-        eval_crops=eval_crops if len(eval_labels) else None,
-        eval_labels=eval_labels if len(eval_labels) else None,
-        output_dir=output,
-        epochs=epochs,
-        batch_size=batch_size,
-        lr=lr,
-        val_fraction=val_fraction,
-        test_fraction=test_fraction,
-        patience=patience,
-        seed=seed,
-        freeze_backbone=freeze_backbone,
-        device=device,
-        pretrained_path=str(pretrained_path) if pretrained_path else None,
-        provenance=provenance,
-    )
+    run_dirs = []
+    for run_seed in seed_list:
+        run_dir = output if len(seed_list) == 1 else output / f"seed{run_seed}"
+        if len(seed_list) > 1:
+            typer.echo(f"\n── seed {run_seed} → {run_dir}")
+        summary = run_train(
+            crops=crops,
+            labels=labels,
+            eval_crops=eval_crops if len(eval_labels) else None,
+            eval_labels=eval_labels if len(eval_labels) else None,
+            output_dir=run_dir,
+            epochs=epochs,
+            batch_size=batch_size,
+            lr=lr,
+            val_fraction=val_fraction,
+            test_fraction=test_fraction,
+            patience=patience,
+            seed=run_seed,
+            freeze_backbone=freeze_backbone,
+            device=device,
+            pretrained_path=str(pretrained_path) if pretrained_path else None,
+            provenance=provenance,
+            architecture=architecture,
+            crop_size=native_crop_size,
+        )
+        _echo_train_summary(summary, run_dir)
+        run_dirs.append(run_dir)
 
+    if len(seed_list) > 1:
+        from datetime import date
+
+        manifest = write_manifest(
+            output / "model.json",
+            name=name or output.name,
+            architecture=architecture,
+            members=[d / "best_model.pth" for d in run_dirs],
+            crop_size=native_crop_size if architecture != "cnn" else INPUT_SIZE["cnn"],
+            input_size=INPUT_SIZE[architecture],
+            tta="dihedral8" if tta else "none",
+            seeds=seed_list,
+            trained=date.today().isoformat(),
+            source_h5=h5_path.name,
+            trainer="modelprep-cli train",
+        )
+        typer.echo(f"\n  ensemble:        {manifest}  ({len(run_dirs)} models"
+                   f"{', averaged over 8 flips/rotations' if tta else ''})")
+        typer.echo("  Give MycoMorph the manifest (or this folder) as the model.")
+
+
+def _echo_train_summary(summary: dict, output: Path) -> None:
     typer.echo("")
     typer.echo(f"  best_val_acc:    {summary['best_val_acc']:.3f} "
                f"at epoch {summary['best_epoch']}")

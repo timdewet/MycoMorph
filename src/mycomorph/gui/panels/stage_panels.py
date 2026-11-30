@@ -625,7 +625,9 @@ class ClassifyPanel(QWidget):
         self.custom_path.setText(weights)
 
     def _pick_custom(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Select classifier .pth", "", "PyTorch (*.pth)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select classifier", "",
+            "Classifier (*.pth *.json);;PyTorch (*.pth);;Model manifest (*.json)")
         if path:
             self.custom_path.setText(path)
 
