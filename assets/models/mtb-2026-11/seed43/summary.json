@@ -1,0 +1,18 @@
+{
+  "species": "mtb",
+  "seed": 43,
+  "settings": {
+    "epochs": 40,
+    "batch_size": 32,
+    "lr": 0.0001,
+    "val_fraction": 0.2,
+    "patience": 15
+  },
+  "test_fraction": 0,
+  "n_cells": 3560,
+  "cell_uids_sha256": "da70bfda2d06758ee5ffdb5ab0f316c185e6b404700c7858c25912aab2b7c5e9",
+  "seconds": 300,
+  "best_epoch": 31,
+  "best_val_acc": 0.8188202247191011,
+  "eval_split": "val"
+}

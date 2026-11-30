@@ -1,0 +1,18 @@
+{
+  "species": "msm",
+  "seed": 43,
+  "settings": {
+    "epochs": 40,
+    "batch_size": 32,
+    "lr": 0.0001,
+    "val_fraction": 0.2,
+    "patience": 15
+  },
+  "test_fraction": 0,
+  "n_cells": 6028,
+  "cell_uids_sha256": "49435764e5b48bf3f08e8ecc9ac5922967e110ad78099ceadd50ae1d972578ff",
+  "seconds": 537,
+  "best_epoch": 34,
+  "best_val_acc": 0.8291873963515755,
+  "eval_split": "val"
+}
