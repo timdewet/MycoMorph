@@ -6,11 +6,12 @@ is not diluted by empty agar. A 7th "ensemble" score is the mean of the six
 score curves, each min-max-normalised along Z to [0, 1] first. The curves
 are not smoothed along Z unless ``score_stack(smooth_z=True)`` asks for it.
 
-``ensemble`` is the app's default for slice selection (``FocusOpts.metric``)
-because no single classical metric is reliable across every FOV — the
-averaged combination is consistently better than the best individual metric
-on real bacteria phase-contrast images. ``DEFAULT_METRIC`` below is the
-default of ``mycomorph-focus process`` and of :func:`pick_best_slice`.
+``ensemble`` is the default for slice selection because no single classical
+metric is reliable across every FOV — the averaged combination is
+consistently better than the best individual metric on real bacteria
+phase-contrast images. ``DEFAULT_METRIC`` below is that default: the app's
+Focus page, ``api.FocusOpts``, ``pipeline.Options``,
+``mycomorph-focus process`` and :func:`pick_best_slice` all use it.
 """
 
 from __future__ import annotations
@@ -30,7 +31,8 @@ METRIC_NAMES = (
     "vollath_f4",
     "ensemble",
 )
-DEFAULT_METRIC = "vollath_f4"
+# Same as the app's Focus page; tests/test_focus_defaults.py keeps them equal.
+DEFAULT_METRIC = "ensemble"
 
 # Names of the raw classical metrics (everything except the ensemble).
 _RAW_METRICS = tuple(m for m in METRIC_NAMES if m != "ensemble")
@@ -310,8 +312,9 @@ def pick_best_slice(scores: Dict[str, np.ndarray], metric: str = DEFAULT_METRIC)
     """Return the index of the best-focused slice.
 
     Ties are broken in favour of the slice closest to the middle of the stack.
-    ``metric`` is a key of ``scores``; the legacy spellings in
-    :data:`LEGACY_METRIC_ALIASES` are also accepted.
+    ``metric`` is a key of ``scores`` (default :data:`DEFAULT_METRIC`,
+    ``"ensemble"``); the legacy spellings in :data:`LEGACY_METRIC_ALIASES`
+    are also accepted.
     """
     metric = LEGACY_METRIC_ALIASES.get(metric, metric)
     if metric not in scores:
